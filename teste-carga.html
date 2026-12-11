@@ -36,10 +36,15 @@ small{color:#5B6470}input[type=file]{display:block;margin-bottom:6px;font-size:1
   <label>Fotos usadas no teste</label>
   <input type="file" id="arq" accept="image/*" multiple>
   <small>Escolha de 10 a 30 fotos reais da galeria, de preferência de cômodos. O teste reaproveita essas fotos até chegar ao total. Sem fotos, ele usa imagens simuladas, que são menos realistas.</small>
+  <label>Como ler as fotos</label>
+  <div class="seg" id="metSeg">
+    <button data-m="atual" aria-pressed="true">Como os apps fazem hoje</button>
+    <button data-m="reduzida" aria-pressed="false">Leitura reduzida (proposta)</button>
+  </div>
   <label>Ir até quantas fotos</label>
   <select id="max"><option>200</option><option selected>300</option><option>400</option><option>500</option></select>
   <button class="btn" id="go">Começar o teste</button>
-  <p style="margin:10px 0 0"><small>Deixe a tela ligada e não troque de app durante o teste. Leva de 3 a 15 minutos.</small></p>
+  <div class="aviso" style="margin-top:12px"><b>Importante:</b> se a tela apagar, o celular suspende o teste. Antes de começar, aumente o tempo de tela em Configurações › Tela › Tempo limite da tela (por exemplo, 10 minutos) e volte ao normal depois. Não troque de app. Leva de 3 a 15 minutos.</div>
 </div>
 
 <div class="card" id="prog" hidden>
@@ -69,6 +74,7 @@ const CFG={
   cf:{nome:'Temporada / Eventos',max:1280,q:0.72,pdfMax:640,pdfQ:0.6,porLinha:3},
   vv:{nome:'Vistoria',max:1600,q:0.72,pdfMax:1000,pdfQ:0.75,porLinha:2}
 };
+let MET='atual';document.querySelectorAll('#metSeg button').forEach(b=>b.onclick=()=>{MET=b.dataset.m;document.querySelectorAll('#metSeg button').forEach(x=>x.setAttribute('aria-pressed',x===b))});
 document.querySelectorAll('#appSeg button').forEach(b=>b.onclick=()=>{APP=b.dataset.a;document.querySelectorAll('#appSeg button').forEach(x=>x.setAttribute('aria-pressed',x===b))});
 
 /* ---------- estado salvo a cada passo (para descobrir onde travou) ---------- */
@@ -98,11 +104,18 @@ function fotoSimulada(i){return new Promise(ok=>{const c=document.createElement(
 /* mesma redução dos apps */
 function carregar(blob){return new Promise((ok,er)=>{const u=URL.createObjectURL(blob);const im=new Image();im.onload=()=>{URL.revokeObjectURL(u);ok(im)};im.onerror=()=>{URL.revokeObjectURL(u);er(new Error('imagem'))};im.src=u})}
 async function reduzir(blob,max,q,comoTexto,num){
-  let src,w,h;try{src=await createImageBitmap(blob,{imageOrientation:'from-image'});w=src.width;h=src.height}catch(e){src=await carregar(blob);w=src.naturalWidth;h=src.naturalHeight}
+  let src,w,h;try{if(MET==='reduzida'&&(blob.size>600000)){const dm=await dimensoes(blob);const kk=Math.min(1,max/Math.max(dm.w,dm.h));src=await createImageBitmap(blob,{imageOrientation:'from-image',resizeWidth:Math.max(1,Math.round(dm.w*kk)),resizeHeight:Math.max(1,Math.round(dm.h*kk)),resizeQuality:'high'})}else src=await createImageBitmap(blob,{imageOrientation:'from-image'});w=src.width;h=src.height}catch(e){src=await carregar(blob);w=src.naturalWidth;h=src.naturalHeight}
   const k=Math.min(1,max/Math.max(w,h));const cw=Math.round(w*k),ch=Math.round(h*k);
   const c=document.createElement('canvas');c.width=cw;c.height=ch;const gx=c.getContext('2d');gx.drawImage(src,0,0,cw,ch);if(src.close)src.close();if(num!=null){gx.fillStyle='rgba(0,0,0,.55)';gx.fillRect(8,8,150,40);gx.fillStyle='#fff';gx.font='bold 26px sans-serif';gx.fillText('#'+num,18,38)}
   if(comoTexto)return{src:c.toDataURL('image/jpeg',q),w:cw,h:ch};
   const b=await new Promise(ok=>c.toBlob(ok,'image/jpeg',q));c.width=c.height=0;return{blob:b,w:cw,h:ch}}
+async function dimensoes(blob){const b=new DataView(await blob.slice(0,262144).arrayBuffer());let o=1,w=0,h=0;
+  if(b.getUint16(0)!==0xFFD8)throw new Error('nao jpeg');let i=2;
+  while(i+9<b.byteLength){if(b.getUint8(i)!==0xFF){i++;continue}const m=b.getUint8(i+1),L=b.getUint16(i+2);
+    if(m===0xE1&&b.getUint32(i+4)===0x45786966){const t=i+10,le=b.getUint16(t)===0x4949,g16=x=>b.getUint16(x,le),g32=x=>b.getUint32(x,le);const ifd=t+g32(t+4),n=g16(ifd);for(let k=0;k<n;k++){const e=ifd+2+k*12;if(g16(e)===0x0112)o=g16(e+8)}}
+    if(m>=0xC0&&m<=0xCF&&m!==0xC4&&m!==0xC8&&m!==0xCC){h=b.getUint16(i+5);w=b.getUint16(i+7);break}
+    i+=2+L}
+  if(!w)throw new Error('sem tamanho');return o>=5?{w:h,h:w}:{w,h}}
 const blobParaDataURL=b=>new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(b)});
 
 /* ---------- medidas ---------- */
@@ -142,8 +155,9 @@ async function rodar(){
   await limparDB();DB=await abrirDB();
   try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist()}catch(e){}
   const arqs=[...$('#arq').files];
-  setE({app:APP,nomeApp:cfg.nome,max:MAX,fotosReais:arqs.length,ua:navigator.userAgent,inicio:new Date().toISOString(),linhas:[],emAndamento:null});
-  try{try{navigator.wakeLock&&await navigator.wakeLock.request('screen')}catch(e){}}catch(e){}
+  let dimTxt='';try{if(arqs[0]){const d=await dimensoes(arqs[0]);dimTxt=d.w+'x'+d.h}}catch(e){}
+  setE({app:APP,nomeApp:cfg.nome,metodo:MET,orig:arqs.length?{mb:+(arqs.reduce((a,f)=>a+f.size,0)/arqs.length/1048576).toFixed(1),px:dimTxt}:null,telaApagou:0,max:MAX,fotosReais:arqs.length,ua:navigator.userAgent,inicio:new Date().toISOString(),linhas:[],emAndamento:null});
+  await pedirTela();
   if(arqs.length){ORIG=arqs;log(`Usando ${arqs.length} fotos da galeria.`)}
   else{fase('Criando fotos simuladas…',0);ORIG=[];for(let i=0;i<12;i++){ORIG.push(await fotoSimulada(i));await sleep(0)}log('Usando 12 fotos simuladas.')}
 
@@ -186,6 +200,10 @@ async function rodar(){
   fase('Teste concluído',100);mostrar();$('#go').disabled=false;
 }
 
+/* ---------- tela acesa e saídas da tela ---------- */
+let TRAVA=null;
+async function pedirTela(){try{if(navigator.wakeLock){TRAVA=await navigator.wakeLock.request('screen');const e=getE();if(e){e.telaAcesa='sim';setE(e)}}else{const e=getE();if(e){e.telaAcesa='não suportado';setE(e)}}}catch(x){const e=getE();if(e){e.telaAcesa='recusado';setE(e)}}}
+document.addEventListener('visibilitychange',()=>{const e=getE();if(!e||!e.emAndamento)return;if(document.hidden){e.telaApagou=(e.telaApagou||0)+1;setE(e)}else pedirTela()});
 /* ---------- resultado ---------- */
 const NOMEFASE={fotos:'guardando as fotos',salvar:'salvando o relatório',pdf:'gerando o PDF',backup:'montando o backup'};
 function cor(ms,ok,lento){return ms==null?'':ms<=ok?'ok':ms<=lento?'lento':'mau'}
@@ -196,12 +214,12 @@ function mostrar(){
   for(const l of e.linhas){h+=`<tr><td>${l.n}</td><td class="${cor(l.salvar,700,2000)}">${l.salvar!=null?seg(l.salvar)+' s':'—'}</td><td class="${cor(l.pdf,20000,60000)}">${l.pdf!=null?seg(l.pdf)+' s<br><small>'+MB(l.pdfTam)+' MB</small>':'—'}</td>`+(cf?`<td class="${cor(l.backup,20000,60000)}">${l.backup!=null?seg(l.backup)+' s<br><small>'+MB(l.backupTam)+' MB</small>':'—'}</td>`:'')+`<td>${l.espaco!=null?MB(l.espaco)+' MB':'—'}</td></tr>`}
   h+='</table><p><small>Verde: tranquilo. Laranja: lento, mas funciona. Vermelho: ruim para o usuário. "Salvar" é a espera depois de cada foto.</small></p>';
   $('#tab').innerHTML=h;
-  let c='';if(e.emAndamento){c=`<div class="aviso ruim">O teste parou quando estava <b>${NOMEFASE[e.emAndamento.fase]} com ${e.emAndamento.n} fotos</b>. O navegador provavelmente fechou a página por falta de memória. O limite seguro deste celular fica abaixo desse número.</div>`}
+  let c='';if(e.emAndamento){c=e.telaApagou?`<div class="aviso ruim">O teste parou quando estava <b>${NOMEFASE[e.emAndamento.fase]} com ${e.emAndamento.n} fotos</b>, mas a página saiu da tela antes (tela apagada ou troca de app). Isso não mede o limite do celular: aumente o tempo de tela e rode de novo.</div>`:`<div class="aviso ruim">O teste parou quando estava <b>${NOMEFASE[e.emAndamento.fase]} com ${e.emAndamento.n} fotos</b>, com a página na tela o tempo todo. O navegador provavelmente fechou a página por falta de memória. O limite seguro deste celular fica abaixo desse número.</div>`}
   else if(e.fim)c=`<div class="aviso">O celular aguentou as ${e.max} fotos sem travar.</div>`;
   $('#conc').innerHTML=c;$('#res').hidden=false;
 }
 function textoResultado(){const e=getE();if(!e)return'';
-  let t=`Teste de carga ComoFicou\nApp: ${e.nomeApp}\nFotos reais usadas: ${e.fotosReais||'simuladas'}\nAparelho: ${e.ua}\nInício: ${e.inicio}\n`;
+  let t=`Teste de carga ComoFicou (v2)\nApp: ${e.nomeApp}\nLeitura: ${e.metodo==='reduzida'?'reduzida (proposta)':'como os apps fazem hoje'}\nFoto original: ${e.orig?e.orig.mb+' MB em média, '+(e.orig.px||'?')+' px':'simulada'}\nTela acesa: ${e.telaAcesa||'?'} | saiu da tela: ${e.telaApagou||0} vez(es)\nFotos reais usadas: ${e.fotosReais||'simuladas'}\nAparelho: ${e.ua}\nInício: ${e.inicio}\n`;
   for(const l of e.linhas||[])t+=`${l.n} fotos | foto ${l.porFoto} ms | salvar ${l.salvar} ms | PDF ${l.pdf??'-'} ms ${l.pdfTam?MB(l.pdfTam)+'MB':''} | backup ${l.backup??'-'} ms ${l.backupTam?MB(l.backupTam)+'MB':''} | ocupa ${l.espaco?MB(l.espaco)+'MB':'-'} | mem ${l.mem?MB(l.mem)+'MB':'-'}\n`;
   t+=e.emAndamento?`PAROU em: ${NOMEFASE[e.emAndamento.fase]} com ${e.emAndamento.n} fotos\n`:(e.fim?`Concluído: ${e.fim}\n`:'');return t}
 $('#go').onclick=()=>rodar().catch(err=>{log('Erro: '+(err&&err.message||err));const e=getE();if(e&&e.emAndamento){e.erro=String(err&&err.message||err);setE(e)}fase('O teste parou com erro');mostrar();$('#go').disabled=false});
